@@ -1,0 +1,239 @@
+---
+- name: Deploy backend service
+  k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: weather-ai-backend
+        namespace: "{{ k8s_namespace }}"
+        labels:
+          app: weather-ai-backend
+      spec:
+        type: ClusterIP
+        ports:
+        - port: 80
+          targetPort: 3001
+          protocol: TCP
+          name: http
+        selector:
+          app: weather-ai-backend
+
+- name: Deploy backend deployment
+  k8s:
+    state: present
+    definition:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: weather-ai-backend
+        namespace: "{{ k8s_namespace }}"
+        labels:
+          app: weather-ai-backend
+      spec:
+        replicas: "{{ backend_replicas }}"
+        selector:
+          matchLabels:
+            app: weather-ai-backend
+        template:
+          metadata:
+            labels:
+              app: weather-ai-backend
+          spec:
+            containers:
+            - name: backend
+              image: "{{ backend_image }}"
+              imagePullPolicy: Always
+              ports:
+              - containerPort: 3001
+                name: http
+              env:
+              - name: PORT
+                value: "3001"
+              - name: NODE_ENV
+                value: "production"
+              resources:
+                requests:
+                  memory: "{{ backend_memory_request }}"
+                  cpu: "{{ backend_cpu_request }}"
+                limits:
+                  memory: "{{ backend_memory_limit }}"
+                  cpu: "{{ backend_cpu_limit }}"
+              livenessProbe:
+                httpGet:
+                  path: /health
+                  port: 3001
+                initialDelaySeconds: 30
+                periodSeconds: 10
+              readinessProbe:
+                httpGet:
+                  path: /health
+                  port: 3001
+                initialDelaySeconds: 10
+                periodSeconds: 5
+            imagePullSecrets:
+            - name: dockerhub-secret
+
+- name: Deploy frontend service
+  k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: weather-ai-frontend
+        namespace: "{{ k8s_namespace }}"
+        labels:
+          app: weather-ai-frontend
+      spec:
+        type: LoadBalancer
+        ports:
+        - port: 80
+          targetPort: 80
+          protocol: TCP
+          name: http
+        selector:
+          app: weather-ai-frontend
+
+- name: Deploy frontend deployment
+  k8s:
+    state: present
+    definition:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: weather-ai-frontend
+        namespace: "{{ k8s_namespace }}"
+        labels:
+          app: weather-ai-frontend
+      spec:
+        replicas: "{{ frontend_replicas }}"
+        selector:
+          matchLabels:
+            app: weather-ai-frontend
+        template:
+          metadata:
+            labels:
+              app: weather-ai-frontend
+          spec:
+            containers:
+            - name: frontend
+              image: "{{ frontend_image }}"
+              imagePullPolicy: Always
+              ports:
+              - containerPort: 80
+                name: http
+              env:
+              - name: REACT_APP_API_URL
+                value: "http://weather-ai-backend:80"
+              resources:
+                requests:
+                  memory: "{{ frontend_memory_request }}"
+                  cpu: "{{ frontend_cpu_request }}"
+                limits:
+                  memory: "{{ frontend_memory_limit }}"
+                  cpu: "{{ frontend_cpu_limit }}"
+              livenessProbe:
+                httpGet:
+                  path: /health
+                  port: 80
+                initialDelaySeconds: 30
+                periodSeconds: 10
+              readinessProbe:
+                httpGet:
+                  path: /health
+                  port: 80
+                initialDelaySeconds: 10
+                periodSeconds: 5
+            imagePullSecrets:
+            - name: dockerhub-secret
+
+- name: Deploy backend HPA
+  k8s:
+    state: present
+    definition:
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: weather-ai-backend-hpa
+        namespace: "{{ k8s_namespace }}"
+      spec:
+        scaleTargetRef:
+          apiVersion: apps/v1
+          kind: Deployment
+          name: weather-ai-backend
+        minReplicas: "{{ backend_min_replicas }}"
+        maxReplicas: "{{ backend_max_replicas }}"
+        metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target:
+              type: Utilization
+              averageUtilization: 70
+        - type: Resource
+          resource:
+            name: memory
+            target:
+              type: Utilization
+              averageUtilization: 80
+
+- name: Deploy frontend HPA
+  k8s:
+    state: present
+    definition:
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: weather-ai-frontend-hpa
+        namespace: "{{ k8s_namespace }}"
+      spec:
+        scaleTargetRef:
+          apiVersion: apps/v1
+          kind: Deployment
+          name: weather-ai-frontend
+        minReplicas: "{{ frontend_min_replicas }}"
+        maxReplicas: "{{ frontend_max_replicas }}"
+        metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target:
+              type: Utilization
+              averageUtilization: 70
+        - type: Resource
+          resource:
+            name: memory
+            target:
+              type: Utilization
+              averageUtilization: 80
+
+- name: Wait for backend deployment to be ready
+  k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: weather-ai-backend
+    namespace: "{{ k8s_namespace }}"
+  register: backend_deployment
+  until: backend_deployment.resources[0].status.readyReplicas == backend_deployment.resources[0].spec.replicas
+  retries: 30
+  delay: 10
+
+- name: Wait for frontend deployment to be ready
+  k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: weather-ai-frontend
+    namespace: "{{ k8s_namespace }}"
+  register: frontend_deployment
+  until: frontend_deployment.resources[0].status.readyReplicas == frontend_deployment.resources[0].spec.replicas
+  retries: 30
+  delay: 10
+
+- name: Display deployment status
+  debug:
+    msg:
+      - "Backend deployment: {{ backend_deployment.resources[0].status.readyReplicas }}/{{ backend_deployment.resources[0].spec.replicas }} replicas ready"
+      - "Frontend deployment: {{ frontend_deployment.resources[0].status.readyReplicas }}/{{ frontend_deployment.resources[0].spec.replicas }} replicas ready"
+

@@ -1,0 +1,20 @@
+---
+- name: Deploy Weather AI Application
+  hosts: k8s_cluster
+  become: yes
+  vars:
+    dockerhub_username: "{{ dockerhub_username }}"
+    dockerhub_token: "{{ dockerhub_token }}"
+    namespace: "weather-ai"
+    frontend_image: "{{ dockerhub_username }}/weather-ai-frontend:latest"
+    backend_image: "{{ dockerhub_username }}/weather-ai-backend:latest"
+    
+  tasks:
+    - name: Include Kubernetes deployment role
+      include_role:
+        name: k8s_deployment
+
+    - name: Include application deployment role
+      include_role:
+        name: app_deployment
+

@@ -1,0 +1,64 @@
+---
+- name: Check if kubectl is installed
+  command: which kubectl
+  register: kubectl_check
+  changed_when: false
+  failed_when: false
+
+- name: Fail if kubectl is not installed
+  fail:
+    msg: "kubectl is not installed. Please install kubectl first."
+  when: kubectl_check.rc != 0
+
+- name: Create namespace
+  k8s:
+    name: "{{ k8s_namespace }}"
+    api_version: v1
+    kind: Namespace
+    state: present
+  when: ansible_connection != 'local'
+
+- name: Create namespace (local)
+  command: kubectl create namespace {{ k8s_namespace }} --dry-run=client -o yaml | kubectl apply -f -
+  when: ansible_connection == 'local'
+  changed_when: false
+
+- name: Create Docker Hub secret
+  k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: dockerhub-secret
+        namespace: "{{ k8s_namespace }}"
+      type: kubernetes.io/dockerconfigjson
+      data:
+        .dockerconfigjson: "{{ lookup('pipe', 'kubectl create secret docker-registry dockerhub-secret --docker-server=https://index.docker.io/v1/ --docker-username=' + dockerhub_username + ' --docker-password=' + dockerhub_token + ' --dry-run=client -o jsonpath=\"{.data.\\.dockerconfigjson}\"') }}"
+  when: ansible_connection != 'local'
+
+- name: Create Docker Hub secret (local)
+  command: >
+    kubectl create secret docker-registry dockerhub-secret
+    --docker-server=https://index.docker.io/v1/
+    --docker-username={{ dockerhub_username }}
+    --docker-password={{ dockerhub_token }}
+    --namespace={{ k8s_namespace }}
+    --dry-run=client -o yaml | kubectl apply -f -
+  when: ansible_connection == 'local'
+  no_log: true
+
+- name: Create ConfigMap
+  k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: weather-ai-config
+        namespace: "{{ k8s_namespace }}"
+      data:
+        BACKEND_PORT: "3001"
+        FRONTEND_PORT: "80"
+        NODE_ENV: "production"
+

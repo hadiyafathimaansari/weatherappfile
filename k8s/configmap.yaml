@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: weather-ai-config
+  namespace: weather-ai
+data:
+  BACKEND_PORT: "3001"
+  FRONTEND_PORT: "80"
+  NODE_ENV: "production"
+
